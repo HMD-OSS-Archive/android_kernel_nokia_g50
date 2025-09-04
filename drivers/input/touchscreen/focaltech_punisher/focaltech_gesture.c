@@ -200,6 +200,7 @@ static struct attribute_group fts_gesture_group = {
 };
 
 // Add-begin by ning.wei for common gesture device node
+#ifdef TARGET_PRODUCT_PUNISHER
 static ssize_t gesture_en_show(
     struct device *dev, struct device_attribute *attr, char *buf)
 {
@@ -227,14 +228,15 @@ static struct attribute *gesture_en_attrs[] = {
 static struct attribute_group gesture_en_group = {
     .attrs = gesture_en_attrs,
 };
+#endif
 // Add-begin by ning.wei for common gesture device node
 
 static int fts_create_gesture_sysfs(struct device *dev)
 {
     int ret = 0;
-//add by shuaijun.zhang at 0615 begin 
+
     struct fts_ts_data *ts_data = fts_data;
-//add by shuaijun.zhang at 0615 end
+
     ret = sysfs_create_group(&dev->kobj, &fts_gesture_group);
     if (ret) {
         FTS_ERROR("gesture sys node create fail");
@@ -243,6 +245,7 @@ static int fts_create_gesture_sysfs(struct device *dev)
     }
 
     //Add-begin by ning.wei for common gesture device node
+    #ifdef TARGET_PRODUCT_PUNISHER
 	ts_data->tp_gesture_pdev = platform_device_register_simple("tp_gesture", -1, NULL, 0);
     if (!IS_ERR_OR_NULL(ts_data->tp_gesture_pdev)) {
         ret = sysfs_create_group(&ts_data->tp_gesture_pdev->dev.kobj, &gesture_en_group);
@@ -250,6 +253,8 @@ static int fts_create_gesture_sysfs(struct device *dev)
             FTS_ERROR("gesture common device node create fail");
         }
    }
+   //Add-end by ning.wei for common gesture device node
+   #endif
 
     return 0;
 }

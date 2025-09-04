@@ -17,6 +17,7 @@
 /*#include "himax_ic_core.h"*/
 #include "himax_inspection.h"
 #include "himax_modular_table.h"
+
 #include <linux/power_supply.h>
 
 extern int gesture_mode;//add for gesture switch.

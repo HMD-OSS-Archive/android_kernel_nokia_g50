@@ -1,5 +1,5 @@
 # Makefile for the focaltech touchscreen drivers.
-# add by shuaijun.zhang for sharefolder begin
+
 obj-$(CONFIG_TOUCHSCREEN_FTS) += focaltech_punisher.o
 focaltech_punisher-y := \
    focaltech_core.o \
@@ -11,11 +11,11 @@ focaltech_punisher-y := \
    focaltech_flash.o \
    focaltech_spi.o
 
-#add by milan.zhong for punisher audio bringup,20210316,start
+
 ifeq ($(BUILD_PUNISHER_PROJECT),true)
  subdir-ccflags-y += -DTARGET_PRODUCT_PUNISHER
 endif
-#add by milan.zhong for punisher audio bringup,20210316,end
+
 
 ifeq ($(CONFIG_TOUCHSCREEN_FTS),m)
 $(info "punisher Focaltech TP IS BUILT AS DLKM")

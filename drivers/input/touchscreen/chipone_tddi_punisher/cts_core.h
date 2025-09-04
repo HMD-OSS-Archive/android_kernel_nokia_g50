@@ -307,9 +307,9 @@ struct chipone_ts_data {
     struct proc_dir_entry *procfs_entry;
 #endif /* CONFIG_CTS_LEGACY_TOOL */
 
-//add by shuaijun.zhang for creat common gesture node begin
+
 	struct platform_device *tp_gesture_pdev;
-//add by shuaijun.zhang for creat common gesture node end 
+
 };
 
 static inline u32 get_unaligned_le24(const void *p)

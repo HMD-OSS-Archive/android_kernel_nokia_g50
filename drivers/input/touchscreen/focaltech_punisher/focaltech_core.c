@@ -137,7 +137,7 @@ void fts_tp_state_recovery(struct fts_ts_data *ts_data)
 int fts_reset_proc(int hdelayms)
 {
     FTS_DEBUG("tp reset");
-	//add by shuaijun.zhang for adjust tp_reset time begin
+
     //gpio_direction_output(fts_data->pdata->reset_gpio, 0);
     //mdelay(8);
 
@@ -146,7 +146,7 @@ int fts_reset_proc(int hdelayms)
     //if (hdelayms) {
     //    msleep(hdelayms);
     //}
-	//add by shuaijun.zhang for adjust tp_reset time end
+
 
     return 0;
 }
@@ -1776,7 +1776,7 @@ static int fts_ts_suspend(struct device *dev)
 #endif
         fts_gesture_suspend(ts_data);
     } else {
-		//add by shuaijun.zhang for adjust TP reset time begin
+
         FTS_INFO("make TP enter into sleep mode ts_data->ic_info.is_incell =%d\n",ts_data->ic_info.is_incell);
         ret = fts_write_reg(FTS_REG_POWER_MODE, FTS_REG_POWER_MODE_SLEEP);
         if (ret < 0)
@@ -1794,7 +1794,7 @@ static int fts_ts_suspend(struct device *dev)
         fts_pinctrl_select_suspend(ts_data);
 #endif
     }
-    //add by shuaijun.zhang for adjust TP reset time end
+
 
     fts_release_all_finger();
     ts_data->suspended = true;

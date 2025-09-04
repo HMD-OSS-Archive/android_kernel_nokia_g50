@@ -595,7 +595,7 @@ static struct kobj_attribute i2c_devices_info_attr = {
 #if  defined (CONFIG_ARM64)  //Titan_TL PRJ
 int get_pa_num(void)
 {
-     //add by pare for modem gpio check
+
 #define GPIO_VERSION_PIN1    (GPIO95 | 0x80000000)
 #define GPIO_VERSION_PIN2    (GPIO96 | 0x80000000)
 #define GPIO_VERSION_PIN3    (GPIO93 | 0x80000000)
@@ -664,7 +664,7 @@ int get_pa_num(void)
 //baixue add for disable second PA
       return 0;
 
-     //add by pare for modem gpio check
+
 #define GPIO_VERSION_PIN1    (GPIO96 | 0x80000000)
 	
 	int pin1_val = 0, pin2_val = 0;

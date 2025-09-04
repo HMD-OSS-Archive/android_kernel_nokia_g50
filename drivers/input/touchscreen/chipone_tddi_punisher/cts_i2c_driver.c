@@ -207,9 +207,9 @@ static int cts_driver_probe(struct spi_device *client)
     struct chipone_ts_data *cts_data = NULL;
     int ret = 0;
 
-    //add by shuaijun.zhang for 2nd TP work before panel begin
+
     mdelay(1000);
-    //add by shuaijun.zhang for 2nd TP work before panel end
+
 
 #ifdef CONFIG_CTS_I2C_HOST
     cts_err("Probe i2c client: name='%s' addr=0x%02x flags=0x%02x irq=%d",

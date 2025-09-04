@@ -2745,7 +2745,7 @@ static const struct attribute_group *cts_dev_attr_groups[] = {
     NULL
 };
 
-//add by shuaijun.zhang for creat common gesture node begin
+
 static ssize_t gesture_en_show(struct device *dev,
         struct device_attribute *attr, char *buf)
 {
@@ -2774,7 +2774,7 @@ static struct attribute_group gesture_en_group = {
 	//.name = "tp_gesture",
     .attrs = gesture_en_attrs,
 };
-//add by shuaijun.zhang for creat common gesture node end
+
 
 int cts_sysfs_add_device(struct device *dev)
 {
@@ -2811,7 +2811,7 @@ int cts_sysfs_add_device(struct device *dev)
         cts_err("Create sysfs link error:%d", ret);
     }
 
-//add by shuaijun.zhang for creat common gesture node begin
+
 	cts_data->tp_gesture_pdev = platform_device_register_simple("tp_gesture", -1, NULL, 0);
     
 	 if (!IS_ERR_OR_NULL(cts_data->tp_gesture_pdev)) {
@@ -2821,7 +2821,7 @@ int cts_sysfs_add_device(struct device *dev)
 			 sysfs_remove_group(&cts_data->tp_gesture_pdev->dev.kobj, &gesture_en_group);
 		 }
 	}
-//add by shuaijun.zhang for creat common gesture node end
+
 
     return 0;
 }

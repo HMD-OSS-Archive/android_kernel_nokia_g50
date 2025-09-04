@@ -19,6 +19,7 @@
 #include <linux/pmic-voter.h>
 #include <linux/ktime.h>
 #include <linux/usb/typec.h>
+#include <linux/alarmtimer.h>
 #include "smb5-lib.h"
 #include "smb5-reg.h"
 #include "schgm-flash.h"
@@ -34,7 +35,7 @@
 #define smblib_dbg(chg, reason, fmt, ...)			\
 	do {							\
 		if (*chg->debug_mask & (reason))		\
-			pr_info("%s: %s: " fmt, chg->name,	\
+			pr_debug("%s: %s: " fmt, chg->name,	\
 				__func__, ##__VA_ARGS__);	\
 		else						\
 			pr_debug("%s: %s: " fmt, chg->name,	\
@@ -802,6 +803,7 @@ static int smblib_set_usb_pd_fsw(struct smb_charger *chg, int voltage)
 
 #define CONT_AICL_HEADROOM_MV		1000
 #define AICL_THRESHOLD_MV_IN_CC		5000
+#define VSAFE5V_SETTLE_US		40000
 static int smblib_set_usb_pd_allowed_voltage(struct smb_charger *chg,
 					int min_allowed_uv, int max_allowed_uv)
 {
@@ -826,6 +828,14 @@ static int smblib_set_usb_pd_allowed_voltage(struct smb_charger *chg,
 				min_allowed_uv, max_allowed_uv);
 		return -EINVAL;
 	}
+
+	/*
+	 * usbin-ov interrupt is seen with some USBPD adapters when moving
+	 * from 9V to 5V. To avoid this, add delay here to wait VBUS voltage
+	 * settled before updating VBUS allowance to 5V.
+	 */
+	if (vbus_allowance == FORCE_5V)
+		usleep_range(VSAFE5V_SETTLE_US, VSAFE5V_SETTLE_US + 1);
 
 	rc = smblib_usb_pd_adapter_allowance_override(chg, vbus_allowance);
 	if (rc < 0) {
@@ -1369,6 +1379,7 @@ static void smblib_uusb_removal(struct smb_charger *chg)
 	}
 
 	chg->qc3p5_detected = false;
+	chg->qc3p5_detected_mw = 0;
 	smblib_update_usb_type(chg);
 }
 
@@ -2086,13 +2097,7 @@ int smblib_get_prop_batt_status(struct smb_charger *chg,
 			return 0;
 		}
 	}
-#if IS_ENABLED (CONFIG_CHARGER_IDT_P9415)
-	if(idt_wls_present){
-		val->intval = POWER_SUPPLY_STATUS_CHARGING;
-		pr_err("idt is online,charging status");
-		return 0;
-	}
-#endif/*CONFIG_CHARGER_IDT_P9415*/
+
 	rc = smblib_get_prop_batt_health(chg, &pval);
 	if (rc < 0) {
 		smblib_err(chg, "Couldn't get batt health rc=%d\n", rc);
@@ -2532,7 +2537,6 @@ int smblib_set_prop_system_temp_level(struct smb_charger *chg,
 
 	vote(chg->fcc_votable, THERMAL_DAEMON_VOTER, true,
 			chg->thermal_mitigation[chg->system_temp_level]);
-
 	return 0;
 }
 
@@ -3180,13 +3184,6 @@ int smblib_get_prop_dc_present(struct smb_charger *chg,
 		return 0;
 	}
 
-#if IS_ENABLED (CONFIG_CHARGER_IDT_P9415)
-	if(idt_wls_present){
-		val->intval = 1;
-		pr_err("idt is present");
-		return 0;
-	}
-#endif /*CONFIG_CHARGER_IDT_P9415*/
 	rc = smblib_read(chg, DCIN_BASE + INT_RT_STS_OFFSET, &stat);
 	if (rc < 0) {
 		smblib_err(chg, "Couldn't read DCIN_RT_STS rc=%d\n", rc);
@@ -3218,13 +3215,7 @@ int smblib_get_prop_dc_online(struct smb_charger *chg,
 		rc = smblib_get_prop_dc_present(chg, val);
 		return rc;
 	}
-#if	IS_ENABLED (CONFIG_CHARGER_IDT_P9415)
-	if(idt_wls_present){
-		val->intval = 1;
-		pr_err("idt is online");
-		return rc;
-	}
-#endif /*CONFIG_CHARGER_IDT_P9415*/
+
 	rc = smblib_read(chg, POWER_PATH_STATUS_REG, &stat);
 	if (rc < 0) {
 		smblib_err(chg, "Couldn't read POWER_PATH_STATUS rc=%d\n",
@@ -5266,7 +5257,7 @@ irqreturn_t smb5_default_irq_handler(int irq, void *data)
 	}
 #endif /*CONFIG_HS_CHARGE_FG_FUNCTION*/
 //merged by changxue.fang for thething charge,20210421,end
-	smblib_dbg(chg, PR_OTHER, "IRQ: %s\n", irq_data->name); /* modify by ontim */
+	smblib_dbg(chg, PR_OTHER, "IRQ: %s\n", irq_data->name);
 	return IRQ_HANDLED;
 }
 
@@ -5341,7 +5332,9 @@ static void smblib_eval_chg_termination(struct smb_charger *chg, u8 batt_status)
 	 * battery. Trigger the charge termination WA once charging is completed
 	 * to prevent overcharing.
 	 */
-	if ((batt_status == TERMINATE_CHARGE) && (pval.intval == 100)) {
+	if ((batt_status == TERMINATE_CHARGE) && (pval.intval == 100) &&
+		(ktime_to_ms(alarm_expires_remaining(/* alarm not pending */
+				&chg->chg_termination_alarm)) <= 0)) {
 		chg->cc_soc_ref = 0;
 		chg->last_cc_soc = 0;
 		chg->term_vbat_uv = 0;
@@ -5918,14 +5911,14 @@ irqreturn_t smb5_usb_plugin_irq_handler(int irq, void *data)
 static void smblib_handle_slow_plugin_timeout(struct smb_charger *chg,
 					      bool rising)
 {
-	smblib_dbg(chg, PR_OTHER, "IRQ: slow-plugin-timeout %s\n",  /* modify by ontim */
+	smblib_dbg(chg, PR_OTHER, "IRQ: slow-plugin-timeout %s\n",
 		   rising ? "rising" : "falling");
 }
 
 static void smblib_handle_sdp_enumeration_done(struct smb_charger *chg,
 					       bool rising)
 {
-	smblib_dbg(chg, PR_OTHER, "IRQ: sdp-enumeration-done %s\n",  /* modify by ontim */
+	smblib_dbg(chg, PR_OTHER, "IRQ: sdp-enumeration-done %s\n",
 		   rising ? "rising" : "falling");
 }
 
@@ -5971,7 +5964,7 @@ static void smblib_handle_hvdcp_3p0_auth_done(struct smb_charger *chg,
 		}
 	}
 
-	smblib_dbg(chg, PR_OTHER, "IRQ: hvdcp-3p0-auth-done rising; %s detected\n",  /* modify by ontim */
+	smblib_dbg(chg, PR_OTHER, "IRQ: hvdcp-3p0-auth-done rising; %s detected\n",
 		   apsd_result->name);
 }
 
@@ -6002,7 +5995,7 @@ static void smblib_handle_hvdcp_check_timeout(struct smb_charger *chg,
 		}
 	}
 
-	smblib_dbg(chg, PR_OTHER, "IRQ: %s %s\n", __func__,  /* modify by ontim */
+	smblib_dbg(chg, PR_OTHER, "IRQ: %s %s\n", __func__,
 		   rising ? "rising" : "falling");
 }
 
@@ -6010,7 +6003,7 @@ static void smblib_handle_hvdcp_check_timeout(struct smb_charger *chg,
 static void smblib_handle_hvdcp_detect_done(struct smb_charger *chg,
 					    bool rising)
 {
-	smblib_dbg(chg, PR_OTHER, "IRQ: hvdcp-detect-done %s\n", /* modify by ontim */
+	smblib_dbg(chg, PR_OTHER, "IRQ: hvdcp-detect-done %s\n",
 		   rising ? "rising" : "falling");
 }
 
@@ -6176,7 +6169,7 @@ irqreturn_t smb5_usb_source_change_irq_handler(int irq, void *data)
 		smblib_err(chg, "Couldn't read APSD_STATUS rc=%d\n", rc);
 		return IRQ_HANDLED;
 	}
-	smblib_dbg(chg, PR_OTHER, "APSD_STATUS = 0x%02x\n", stat);  /* modify by ontim */
+	smblib_dbg(chg, PR_OTHER, "APSD_STATUS = 0x%02x\n", stat);
 
 	return IRQ_HANDLED;
 }
@@ -6505,6 +6498,7 @@ static void typec_src_removal(struct smb_charger *chg)
 			"Couldn't disable secondary charger rc=%d\n", rc);
 
 	chg->qc3p5_detected = false;
+	chg->qc3p5_detected_mw = 0;
 	typec_src_fault_condition_cfg(chg, false);
 	smblib_hvdcp_detect_try_enable(chg, false);
 	smblib_update_usb_type(chg);
@@ -7091,7 +7085,7 @@ irqreturn_t smb5_dc_plugin_irq_handler(int irq, void *data)
 
 	if (dcin_present && !vbus_present) {
 		cancel_work_sync(&chg->dcin_aicl_work);
-#ifndef CONFIG_CHARGER_IDT_P9415
+
 		/* Reset DCIN ICL to 100 mA */
 		mutex_lock(&chg->dcin_aicl_lock);
 		rc = smblib_set_charge_param(chg, &chg->param.dc_icl,
@@ -7101,7 +7095,7 @@ irqreturn_t smb5_dc_plugin_irq_handler(int irq, void *data)
 			return IRQ_HANDLED;
 
 		smblib_dbg(chg, (PR_WLS | PR_INTERRUPT), "reset: icl: 100 mA\n");
-#endif /*CONFIG_CHARGER_IDT_P9415*/
+
 		/*
 		 * Remove USB's CP ILIM vote - inapplicable for wireless
 		 * parallel charging.
@@ -7149,9 +7143,8 @@ irqreturn_t smb5_dc_plugin_irq_handler(int irq, void *data)
 				dev_err(chg->dev, "Couldn't set dc voltage to 5 V rc=%d\n",
 					rc);
 		}
-#ifndef CONFIG_CHARGER_IDT_P9415
+
 		schedule_work(&chg->dcin_aicl_work);
-#endif /*CONFIG_CHARGER_IDT_P9415*/
 #if IS_ENABLED (CONFIG_CHARGER_IDT_P9415)
 		chg->real_charger_type = POWER_SUPPLY_TYPE_WIRELESS;
 		//vote(chg->fcc_votable, DC_LIMIT_VOTER, true , 2000000);
@@ -7298,7 +7291,7 @@ irqreturn_t smb5_wdog_snarl_irq_handler(int irq, void *data)
 	struct smb_irq_data *irq_data = data;
 	struct smb_charger *chg = irq_data->parent_data;
 
-	smblib_dbg(chg, PR_OTHER, "IRQ: %s\n", irq_data->name); /* modify by ontim */
+	smblib_dbg(chg, PR_OTHER, "IRQ: %s\n", irq_data->name);
 
 	if (chg->wa_flags & SW_THERM_REGULATION_WA) {
 		cancel_delayed_work_sync(&chg->thermal_regulation_work);
@@ -7317,7 +7310,7 @@ irqreturn_t smb5_wdog_bark_irq_handler(int irq, void *data)
 	struct smb_charger *chg = irq_data->parent_data;
 	int rc;
 
-	smblib_dbg(chg, PR_OTHER, "IRQ: %s\n", irq_data->name);  /* modify by ontim */
+	smblib_dbg(chg, PR_OTHER, "IRQ: %s\n", irq_data->name);
 
 	rc = smblib_write(chg, BARK_BITE_WDOG_PET_REG, BARK_BITE_WDOG_PET_BIT);
 	if (rc < 0)
@@ -8166,6 +8159,49 @@ out:
 	chg->jeita_configured = JEITA_CFG_FAILURE;
 }
 
+void smblib_moisture_detection_enable(struct smb_charger *chg, int pval)
+{
+	int rc, input_present, val;
+
+	if (chg->pd_disabled)
+		return;
+
+	smblib_is_input_present(chg, &input_present);
+
+	if (pval) {
+		chg->lpd_disabled = false;
+		pr_debug("Moisture detection enabled\n");
+		if (input_present)
+			schedule_delayed_work(&chg->lpd_ra_open_work,
+					msecs_to_jiffies(300));
+		return;
+	}
+
+	chg->lpd_disabled = true;
+
+	if (!is_client_vote_enabled(chg->usb_icl_votable, LPD_VOTER))
+		goto done;
+
+	cancel_delayed_work_sync(&chg->lpd_ra_open_work);
+
+	alarm_cancel(&chg->lpd_recheck_timer);
+
+	vote(chg->usb_icl_votable, LPD_VOTER, false, 0);
+	/* restore DRP mode */
+	val = QTI_POWER_SUPPLY_TYPEC_PR_DUAL;
+	rc = smblib_set_prop_typec_power_role(chg, val);
+	if (rc < 0) {
+		smblib_err(chg, "Failed to set power-role to DRP rc=%d\n",
+						rc);
+		return;
+	}
+
+	chg->lpd_reason = LPD_NONE;
+	chg->lpd_stage = LPD_STAGE_NONE;
+done:
+	pr_debug("Moisture detection disabled\n");
+}
+
 static void smblib_lpd_ra_open_work(struct work_struct *work)
 {
 	struct smb_charger *chg = container_of(work, struct smb_charger,
@@ -8173,7 +8209,7 @@ static void smblib_lpd_ra_open_work(struct work_struct *work)
 	u8 stat;
 	int rc, val;
 
-	if (chg->pr_swap_in_progress || chg->pd_hard_reset) {
+	if (chg->pr_swap_in_progress || chg->pd_hard_reset || chg->lpd_disabled) {
 		chg->lpd_stage = LPD_STAGE_NONE;
 		goto out;
 	}
